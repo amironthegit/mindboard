@@ -268,25 +268,54 @@ function makeArrow(type) {
 }
 
 function tokenize(body, M) {
-  const out = { text: "", title: "", notes: [], group: false, result: "" };
+  const out = { text: "", title: "", notes: [], group: false, groupId: 1, result: "", groups: [] };
   const kinds = [["t", M.t], ["n", M.n], ["g", M.g]];
+  const groupAt = (j) => {
+    if (M.g && body.startsWith(M.g, j)) return { m: M.g, id: 1 };
+    const num = body.slice(j).match(/^@(\d+)@/);
+    if (num) return { m: num[0], id: parseInt(num[1], 10) };
+    return null;
+  };
   let buf = "";
   let i = 0;
   while (i < body.length) {
-    let kind = null, m = "";
+    let kind = null, m = "", curGroupId = 1;
     for (const [k, s] of kinds) if (s && body.startsWith(s, i)) { kind = k; m = s; break; }
+    if (!kind) {
+      const num = body.slice(i).match(/^@(\d+)@/);
+      if (num) { kind = "g"; m = num[0]; curGroupId = parseInt(num[1], 10); }
+    }
     if (!kind) { buf += body[i]; i++; continue; }
+    if (kind === "t" || kind === "n") {
+      const start = i + m.length;
+      const end = body.indexOf(m, start);
+      let content;
+      if (end < 0) { content = body.slice(start); i = body.length; }
+      else { content = body.slice(start, end); i = end + m.length; }
+      content = content.trim();
+      if (kind === "t") { if (content) out.title = content; }
+      else if (content) out.notes.push(content);
+      continue;
+    }
     const start = i + m.length;
-    const end = body.indexOf(m, start);
-    let content;
-    if (end < 0) { content = body.slice(start); i = body.length; }
-    else { content = body.slice(start, end); i = end + m.length; }
+    let nextPos = -1, nextMarker = null, nextId = null;
+    for (let j = start; j < body.length; j++) {
+      const g = groupAt(j);
+      if (g) { nextPos = j; nextMarker = g.m; nextId = g.id; break; }
+    }
+    let content, nextI;
+    if (nextPos < 0) { content = body.slice(start); nextI = body.length; }
+    else if (nextId === curGroupId) { content = body.slice(start, nextPos); nextI = nextPos + nextMarker.length; }
+    else { content = body.slice(start, nextPos); nextI = nextPos; }
     content = content.trim();
-    if (kind === "t") { if (content) out.title = content; }
-    else if (kind === "n") { if (content) out.notes.push(content); }
-    else { out.group = true; if (content) out.result = content; }
+    const existing = out.groups.find((g) => g.id === curGroupId);
+    if (existing) { if (content) existing.result = content; }
+    else out.groups.push({ id: curGroupId, result: content });
+    out.group = true;
+    i = nextI;
   }
   out.text = buf.replace(/\s+/g, " ").trim();
+  if (out.groups.length) { out.groupId = out.groups[0].id; out.result = out.groups[0].result; }
   return out;
 }
 
@@ -309,11 +338,20 @@ function parse(source, M) {
       if (last) {
         if (tk.title) last.title = tk.title;
         last.notes.push(...tk.notes);
-        if (tk.group) { last.group = true; if (tk.result) last.result = tk.result; }
+        if (tk.group) {
+          last.group = true;
+          if (!Array.isArray(last.groups)) last.groups = [];
+          for (const g of tk.groups || []) {
+            const ex = last.groups.find((x) => x.id === g.id);
+            if (ex) { if (g.result) ex.result = g.result; }
+            else last.groups.push({ id: g.id, result: g.result });
+          }
+          if (last.groups.length) { last.groupId = last.groups[0].id; last.result = last.groups[0].result; }
+        }
       }
       continue;
     }
-    const node = { text: tk.text, title: tk.title, notes: tk.notes, group: tk.group, result: tk.result, children: [] };
+    const node = { text: tk.text, title: tk.title, notes: tk.notes, group: tk.group, groupId: tk.groupId, result: tk.result, groups: (tk.groups || []).map((g) => ({ id: g.id, result: g.result })), children: [] };
     while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
     if (stack.length) stack[stack.length - 1].node.children.push(node);
     else roots.push(node);
@@ -519,25 +557,56 @@ function computeGroups(roots) {
     if (!n.children.length) { n.ext = [idx, idx]; idx++; }
     else { n.children.forEach(mark); n.ext = [n.children[0].ext[0], n.children[n.children.length - 1].ext[1]]; }
   };
-  const maximal = (nodes, out) => {
-    for (const n of nodes) { if (n.group) out.push(n); else maximal(n.children, out); }
+  const nodeGroups = (n) => {
+    if (Array.isArray(n.groups) && n.groups.length) return n.groups;
+    if (n.group) return [{ id: n.groupId ?? 1, result: n.result || "" }];
+    return [];
+  };
+  const resultFor = (n, id) => {
+    const g = nodeGroups(n).find((x) => x.id === id);
+    return g ? g.result || "" : "";
+  };
+  const layerFor = (n, id) => {
+    const ix = nodeGroups(n).findIndex((x) => x.id === id);
+    return ix >= 0 ? ix : 0;
+  };
+  const maximalForId = (nodes, id, out) => {
+    for (const n of nodes) {
+      if (nodeGroups(n).some((g) => g.id === id)) out.push(n);
+      else maximalForId(n.children, id, out);
+    }
     return out;
   };
-  const process = (nodes) => {
-    const mf = maximal(nodes, []);
-    let cur = [];
-    const close = () => {
-      if (cur.length) groups.push({ members: cur, result: cur.map((m) => m.result).filter(Boolean).pop() || "" });
-      cur = [];
+  for (const r of roots) {
+    mark(r);
+    const ids = [];
+    const collectIds = (nodes) => {
+      for (const n of nodes) {
+        for (const g of nodeGroups(n)) if (!ids.includes(g.id)) ids.push(g.id);
+        collectIds(n.children);
+      }
     };
-    for (const m of mf) {
-      if (cur.length && m.ext[0] === cur[cur.length - 1].ext[1] + 1) cur.push(m);
-      else { close(); cur = [m]; }
+    collectIds(r.children);
+    for (const id of ids) {
+      const mf = maximalForId(r.children, id, []);
+      mf.sort((a, b) => a.ext[0] - b.ext[0]);
+      let cur = [];
+      const close = () => {
+        if (cur.length) {
+          const result = cur.map((m) => resultFor(m, id)).filter(Boolean).pop() || "";
+          const depth = Math.max(...cur.map((m) => layerFor(m, id)));
+          groups.push({ members: cur, result, groupId: id, depth });
+        }
+        cur = [];
+      };
+      for (const m of mf) {
+        if (cur.length && m.ext[0] === cur[cur.length - 1].ext[1] + 1) cur.push(m);
+        else { close(); cur = [m]; }
+      }
+      close();
     }
-    close();
-    for (const m of mf) process(m.children);
-  };
-  for (const r of roots) { mark(r); process(r.children); }
+  }
+  groups.sort((a, b) => (a.depth - b.depth) || (a.members[0].ext[0] - b.members[0].ext[0]));
   return groups;
 }
 
@@ -1293,17 +1362,28 @@ module.exports = class RtlMindmapPlugin extends Plugin {
         const h = g.resEl ? g.resEl.offsetHeight : 0;
         const o = { g, leads: [], res: null };
         let br;
+        const nestedWith = (hh) => g.members.some((m) => hh.members.some((n) => m.el !== n.el && (m.el.contains(n.el) || n.el.contains(m.el))));
         if (orient === "h") {
           const len = ext.b - ext.t;
           o.d = bracePath(bw, len, style);
           if (rtl) {
-            const bR = ext.l - gB;
+            let bR = ext.l - gB;
+            for (const hh of groups) {
+              if (hh === g || (hh.depth ?? 0) >= (g.depth ?? 0) || nestedWith(hh)) continue;
+              const ho = comp(hh).overlay;
+              if (ho.t < ext.b && ho.b > ext.t && ho.l < bR) bR = ho.l - gB;
+            }
             o.tf = `translate(${bR} ${ext.t}) scale(-1 1)`;
             br = { l: bR - bw, r: bR, t: ext.t, b: ext.b };
             o.res = { l: br.l - gR - w, t: (ext.t + ext.b) / 2 - h / 2, w, h };
             o.leads = mem.map((r) => ({ x1: r.l, y1: (r.t + r.b) / 2, x2: bR, y2: (r.t + r.b) / 2 }));
           } else {
-            const bL = ext.r + gB;
+            let bL = ext.r + gB;
+            for (const hh of groups) {
+              if (hh === g || (hh.depth ?? 0) >= (g.depth ?? 0) || nestedWith(hh)) continue;
+              const ho = comp(hh).overlay;
+              if (ho.t < ext.b && ho.b > ext.t && ho.r > bL) bL = ho.r + gB;
+            }
             o.tf = `translate(${bL} ${ext.t})`;
             br = { l: bL, r: bL + bw, t: ext.t, b: ext.b };
             o.res = { l: br.r + gR, t: (ext.t + ext.b) / 2 - h / 2, w, h };
@@ -1313,13 +1393,23 @@ module.exports = class RtlMindmapPlugin extends Plugin {
           const len = ext.r - ext.l;
           o.d = bracePath(bw, len, style);
           if (orient === "ttb") {
-            const bT = ext.b + gB;
+            let bT = ext.b + gB;
+            for (const hh of groups) {
+              if (hh === g || (hh.depth ?? 0) >= (g.depth ?? 0) || nestedWith(hh)) continue;
+              const ho = comp(hh).overlay;
+              if (ho.l < ext.r && ho.r > ext.l && ho.b > bT) bT = ho.b + gB;
+            }
             o.tf = `matrix(0 1 1 0 ${ext.l} ${bT})`;
             br = { l: ext.l, r: ext.r, t: bT, b: bT + bw };
             o.res = { l: (ext.l + ext.r) / 2 - w / 2, t: br.b + gR, w, h };
             o.leads = mem.map((r) => ({ x1: (r.l + r.r) / 2, y1: r.b, x2: (r.l + r.r) / 2, y2: bT }));
           } else {
-            const bB = ext.t - gB;
+            let bB = ext.t - gB;
+            for (const hh of groups) {
+              if (hh === g || (hh.depth ?? 0) >= (g.depth ?? 0) || nestedWith(hh)) continue;
+              const ho = comp(hh).overlay;
+              if (ho.l < ext.r && ho.r > ext.l && ho.t < bB) bB = ho.t - gB;
+            }
             o.tf = `matrix(0 -1 1 0 ${ext.l} ${bB})`;
             br = { l: ext.l, r: ext.r, t: bB - bw, b: bB };
             o.res = { l: (ext.l + ext.r) / 2 - w / 2, t: br.t - gR - h, w, h };
