@@ -604,8 +604,3 @@ Add a custom CSS snippet under **Settings** > **Appearance** > **CSS snippets** 
   --mm-gap-y: 0.8em; /* فاصله گره‌های هم‌سطح */
 }
 ```
-
-
-> [!quran-ayah] النحل - 34
-> فَأَصَابَهُمۡ سَئِّاتُ مَا عَمِلُواْ وَحَاقَ بِهِم مَّا كَانُواْ بِهِۦ يَسۡتَهۡزِءُونَ ٣٤
-
