@@ -214,6 +214,37 @@
   text-align: var(--mm-text-align, center);
 }
 
+/* ----- خط‌های ادامه‌دار یک قسم (بعد از ## یا :: بسته‌شده) -----
+   خط اول کادر دارد، خط‌های بعدی بدون کادر و با فرو رفتگی یکسان‌اند. */
+.mm-cont {
+  margin-inline-start: 2em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15em;
+  margin-top: 0.25em;
+}
+.mm-cont-line {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.mm-cont-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5em;
+}
+.mm-cont-text {
+  line-height: 1.55;
+  text-align: var(--mm-text-align, center);
+}
+.mm-cont-line .mm-note {
+  padding-inline: 0;
+  margin-top: 0.1em;
+}
+.mm-level-1 .mm-cont-text { font-weight: 600; }
+.mm-level-0 .mm-cont-text { font-weight: 700; }
+
 /* ----- آکولاد گروهی مایندمپ (نشانه‌ی @@) -----
    آکولاد و نتیجه بیرون از جریان صفحه‌اند و JS آن‌ها را کنار مجموعه‌ی اقسام می‌گذارد. */
 .mm-gpath {
@@ -458,3 +489,41 @@
   opacity: 0.55;
 }
 .mm-bitem .mm-note { padding-inline: 0; margin-top: 0.1em; }
+
+/* ----- مایندمپ تو در تو (&& ... &&) -----
+   هم‌عرض خط دوم: فرو رفتگی دقیقاً 2em، بدون پدینگ اضافی که ریشه را داخل‌تر ببرد. */
+.mm-nested {
+  margin-inline-start: 0.75em;
+  margin-top: 0.25em;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 0;
+}
+.mm-nested-in-cont {
+  margin-inline-start: 0;
+  margin-top: 0.25em;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 0;
+}
+.mm-nested-tree {
+  position: relative;
+  display: inline-block;
+  min-width: max-content;
+  margin: 0;
+  padding: 0;
+}
+.mm-nested .mm-forest {
+  display: flex;
+  flex-direction: column;
+  gap: 1.6em;
+}
+.mm-nested .mm-branch,
+.mm-nested .mm-node-wrap,
+.mm-nested .mm-head {
+  margin-inline-start: 0;
+}
