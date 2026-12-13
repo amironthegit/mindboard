@@ -2639,7 +2639,6 @@ module.exports = class RtlMindmapPlugin extends Plugin {
       ro.disconnect();
       try { if (document.fonts) document.fonts.removeEventListener("loadingdone", onFontsChange); } catch (e) {}
       if (raf) cancelAnimationFrame(raf);
-      for (const _d of nestedDisposers) { try { _d(); } catch (e) {} }
       this.instances.delete(inst);
     });
     ctx.addChild(child);
